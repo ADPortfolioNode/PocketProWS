@@ -161,6 +161,13 @@ sys.exit(1)' "$port" 2>/dev/null
     return 1
 }
 
+valid_host_port() {
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
 find_free_host_port() {
     local preferred="$1"
     local max_tries="${2:-10}"
@@ -186,39 +193,47 @@ resolve_host_port() {
 
     # An explicit port is honoured when it is free; when it is busy we
     # bump from it instead of failing on a port we never checked.
+    # A port that is not a number in range is named plainly instead of
+    # failing later inside uvicorn / Docker with a raw error.
+    local start_port="$preferred"
     if [ -n "$current" ]; then
-        if ! host_port_in_use "$current"; then
-            export "$var_name=$current"
-            return 0
-        fi
-        local free_port
-        if ! free_port=$(find_free_host_port "$current" 10); then
-            echo "ERROR: Could not find a free host port near $current for $var_name." >&2
+        if ! valid_host_port "$current"; then
+            echo "ERROR: $var_name='$current' is not a valid port (use a number from 1 to 65535)." >&2
             return 1
         fi
-        export "$var_name=$free_port"
-        echo "Host port $current is busy; using $free_port for $var_name." >&2
-        return 0
+        start_port="$current"
     fi
 
-    if ! host_port_in_use "$preferred"; then
-        export "$var_name=$preferred"
+    if ! host_port_in_use "$start_port"; then
+        export "$var_name=$start_port"
         return 0
     fi
 
     local free_port
-    if ! free_port=$(find_free_host_port "$preferred" 10); then
-        echo "ERROR: Could not find a free host port near $preferred for $var_name." >&2
+    if ! free_port=$(find_free_host_port "$start_port" 10); then
+        echo "ERROR: Ports $start_port to $((start_port + 9)) are all busy, so PocketProWS cannot start. Close one of the apps using them, then run ./start.sh again." >&2
         return 1
     fi
 
     export "$var_name=$free_port"
-    echo "Host port $preferred is busy; using $free_port for $var_name." >&2
+    echo "Port $start_port is busy — another app is using it, so PocketProWS will use $free_port instead. Nothing else was stopped." >&2
     return 0
 }
 
 resolve_pocketprows_ports() {
     resolve_host_port POCKETPROWS_BE_PORT 5003 || return 1
     resolve_host_port POCKETPROWS_FE_PORT 3003 || return 1
+    # The two servers are not started yet, so a frontend port equal to
+    # the backend port would look "free" above and then collide at
+    # startup. Bump the frontend to the next free port instead.
+    if [ "${POCKETPROWS_FE_PORT}" = "${POCKETPROWS_BE_PORT}" ]; then
+        local free_port
+        if ! free_port=$(find_free_host_port $((POCKETPROWS_FE_PORT + 1)) 10); then
+            echo "ERROR: Could not find a free port for the PocketProWS frontend near ${POCKETPROWS_FE_PORT}." >&2
+            return 1
+        fi
+        echo "The frontend and backend were both set to port ${POCKETPROWS_FE_PORT} — the frontend will use $free_port instead. Nothing else was stopped." >&2
+        export POCKETPROWS_FE_PORT="$free_port"
+    fi
     return 0
 }
