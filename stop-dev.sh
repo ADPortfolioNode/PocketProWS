@@ -5,6 +5,40 @@
 # own by construction. The pid files and sweeps below are the backstop
 # for sessions started before the record existed or whose file was lost.
 SESSION_FILE=/tmp/pocketprows-session.env
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+# Stop one recorded pid only when it still provably belongs to THIS
+# checkout. A pid file can outlive its server, and the number can be
+# reused by another app — killing it blind would stop that app, which
+# the PocketPro port standard forbids. On Linux the process working
+# directory / command line must reference this checkout; elsewhere
+# (Git Bash) the recorded pid is this app's own by construction and
+# the scoped sweep below handles orphans.
+kill_own_pid() {
+    local pid="$1"
+    case "${pid}" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    [ "${pid}" = "$$" ] && return 0
+    case "$(uname -s)" in
+        Linux*)
+            [ -d "/proc/${pid}" ] || return 0
+            local cwd cmd
+            cwd="$(readlink "/proc/${pid}/cwd" 2>/dev/null || true)"
+            cmd="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+            case "${cwd}" in
+                "${ROOT}"|"${ROOT}"/*) ;;
+                *)
+                    case "${cmd}" in
+                        *"${ROOT}"*) ;;
+                        *) return 0 ;;
+                    esac
+                    ;;
+            esac
+            ;;
+    esac
+    kill "${pid}" 2>/dev/null || true
+}
 # A Docker session has no host processes to kill: bring this app's
 # compose stack down instead (its own project only; the data volume is
 # kept). Checked before the session file is removed below.
@@ -16,16 +50,17 @@ fi
 if [ -f "${SESSION_FILE}" ]; then
     for key in POCKETPROWS_BE_PID POCKETPROWS_FE_PID; do
         pid="$(sed -n "s/^${key}=//p" "${SESSION_FILE}" | head -1)"
-        case "${pid}" in
-            ''|*[!0-9]*) ;;
-            *) kill "${pid}" 2>/dev/null || true ;;
-        esac
+        kill_own_pid "${pid}"
     done
     rm -f "${SESSION_FILE}"
 fi
-kill "$(cat /tmp/pocketprows-be.pid)" 2>/dev/null || true
-kill "$(cat /tmp/pocketprows-fe.pid)" 2>/dev/null || true
-pkill -f "uvicorn backend.main:app" 2>/dev/null || true
+kill_own_pid "$(cat /tmp/pocketprows-be.pid 2>/dev/null || true)"
+kill_own_pid "$(cat /tmp/pocketprows-fe.pid 2>/dev/null || true)"
+# NOTE: no bare `pkill -f "uvicorn backend.main:app"` here. Other
+# PocketPro apps run that exact command (DeoShop does), so an unscoped
+# pkill would stop another app on every PocketProWS start — the port
+# standard is bump +1, never stop another app. The scoped orphan
+# sweep below is the backstop, and it only touches this checkout.
 
 # Orphan sweep: a server started outside start.sh (or whose pid file was
 # lost) survives the kills above, keeps this app's usual ports, and goes
@@ -39,7 +74,6 @@ pkill -f "uvicorn backend.main:app" 2>/dev/null || true
 # - Windows (Git Bash): node/python/esbuild whose executable path or
 #   command line references this checkout (the same rule start.sh's
 #   free_frontend_modules uses for locked node_modules).
-ROOT="$(cd "$(dirname "$0")" && pwd)"
 case "$(uname -s)" in
     Linux*)
         for proc in /proc/[0-9]*; do

@@ -276,10 +276,21 @@ if [ "${DOCKER_MODE}" = true ]; then
         echo "POCKETPROWS_FE_PORT=${POCKETPROWS_FE_PORT}"
     } > /tmp/pocketprows-session.env
     echo "Starting the PocketProWS Docker stack..."
+    # A failed `up` (e.g. a port taken between resolving and starting)
+    # stops only this app's own half-created stack and says so plainly;
+    # another app holding a port is never stopped to make room.
     if [ "${NO_BUILD}" = true ]; then
-        docker compose up -d --no-build
+        UP_CMD="docker compose up -d --no-build"
     else
-        docker compose up -d
+        UP_CMD="docker compose up -d"
+    fi
+    # shellcheck disable=SC2086
+    if ! ${UP_CMD}; then
+        echo "ERROR: PocketProWS could not start its Docker stack (see the Docker message above)." >&2
+        echo "If a port was taken in the meantime, just run ./start.sh again — it will pick the next free port. Nothing else was stopped." >&2
+        docker compose down >/dev/null 2>&1 || true
+        rm -f /tmp/pocketprows-session.env
+        exit 1
     fi
 else
     "${VENV_PY}" -m uvicorn backend.main:app --host 127.0.0.1 --port "${POCKETPROWS_BE_PORT}" > /tmp/pocketprows-be.log 2>&1 &
@@ -333,8 +344,10 @@ fail_startup() {
         tail -20 /tmp/pocketprows-be.log >&2 || true
         echo "--- frontend log (tail) ---" >&2
         tail -20 /tmp/pocketprows-fe.log >&2 || true
-        kill "$(cat /tmp/pocketprows-be.pid)" 2>/dev/null || true
-        kill "$(cat /tmp/pocketprows-fe.pid)" 2>/dev/null || true
+        # Only the processes this very run started (never a pid read
+        # back from a file, which could have been reused by another app).
+        [ -n "${BE_PID:-}" ] && kill "${BE_PID}" 2>/dev/null || true
+        [ -n "${FE_PID:-}" ] && kill "${FE_PID}" 2>/dev/null || true
     fi
     exit 1
 }
@@ -347,29 +360,36 @@ else
     FE_TIMEOUT=15
 fi
 
-if command -v curl >/dev/null 2>&1; then
-    if ! wait_for "http://127.0.0.1:${POCKETPROWS_BE_PORT}/api/health" "${BE_TIMEOUT}" || ! wait_for "http://127.0.0.1:${POCKETPROWS_FE_PORT}/" "${FE_TIMEOUT}"; then
-        fail_startup
+# Identity check before any ready URL is printed: the answering server
+# must be PocketProWS itself, not whatever else might hold a port.
+# Without curl that cannot be proven, so startup fails plainly instead
+# of claiming success (Git Bash ships curl; this is the honest path).
+if ! command -v curl >/dev/null 2>&1; then
+    echo "ERROR: 'curl' was not found, so PocketProWS cannot check that it started correctly." >&2
+    echo "Install curl (Git Bash includes it), then run ./start.sh again." >&2
+    fail_startup
+fi
+if ! wait_for "http://127.0.0.1:${POCKETPROWS_BE_PORT}/api/health" "${BE_TIMEOUT}" || ! wait_for "http://127.0.0.1:${POCKETPROWS_FE_PORT}/" "${FE_TIMEOUT}"; then
+    fail_startup
+fi
+# Pairing check: the health endpoint reached THROUGH the frontend's
+# proxy must be the PocketProWS backend itself. Another program can
+# answer on a port and pass the plain waits while every /api call
+# 404s against it — require the app identity before calling it up.
+paired=""
+for _try in 1 2 3 4 5 6 7 8 9 10; do
+    if curl -s "http://127.0.0.1:${POCKETPROWS_FE_PORT}/api/health" | grep -Eq '"app": ?"PocketProWS"'; then
+        paired=1
+        break
     fi
-    # Pairing check: the health endpoint reached THROUGH the frontend's
-    # proxy must be the PocketProWS backend itself. Another program can
-    # answer on a port and pass the plain waits while every /api call
-    # 404s against it — require the app identity before calling it up.
-    paired=""
-    for _try in 1 2 3 4 5 6 7 8 9 10; do
-        if curl -s "http://127.0.0.1:${POCKETPROWS_FE_PORT}/api/health" | grep -Eq '"app": ?"PocketProWS"'; then
-            paired=1
-            break
-        fi
-        sleep 1
-    done
-    if [ -z "${paired}" ]; then
-        echo "ERROR: the frontend is not connected to the PocketProWS backend —" >&2
-        echo "/api/health through the frontend (port ${POCKETPROWS_FE_PORT}) did not" >&2
-        echo "come from PocketProWS. Another program may be holding the backend" >&2
-        echo "port, or this frontend was started against a different backend." >&2
-        fail_startup
-    fi
+    sleep 1
+done
+if [ -z "${paired}" ]; then
+    echo "ERROR: the frontend is not connected to the PocketProWS backend —" >&2
+    echo "/api/health through the frontend (port ${POCKETPROWS_FE_PORT}) did not" >&2
+    echo "come from PocketProWS. Another program may be holding the backend" >&2
+    echo "port, or this frontend was started against a different backend." >&2
+    fail_startup
 fi
 
 print_success() {
