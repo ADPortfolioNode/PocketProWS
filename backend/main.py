@@ -50,7 +50,6 @@ from .connectors.remotive import RemotiveConnector
 from .connectors.usajobs import USAJobsConnector
 from .connectors.websearch import WebSearchConnector
 from .vector_store import upsert_jobs
-from .wifi_link import detect_lan_ip
 
 app = FastAPI(title="PocketProWS", version="0.3.0")
 
@@ -70,18 +69,6 @@ def health():
     return {"status": "ok", "app": "PocketProWS", "version": "0.3.0",
             "sources": [c.name for c in CONNECTORS],
             "free_sources": [c.name for c in FREE_CONNECTORS]}
-
-
-@app.get("/api/wifi-link")
-def wifi_link():
-    """LAN address for the clickable phone link in the header.
-
-    start.sh detects the host WiFi address and passes it in as
-    POCKETPROWS_LAN_IP (native + Docker compose); the frontend adds
-    its own current port. None when no usable address — the UI then
-    says so plainly, never an invented link.
-    """
-    return {"app": "PocketProWS", "lan_ip": detect_lan_ip()}
 
 
 @app.get("/api/sources")

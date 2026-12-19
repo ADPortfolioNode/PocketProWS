@@ -23,14 +23,8 @@ services:
       # the native flow defaults to.
       POCKETPROWS_CHROMA_PATH: /data/chroma
       POCKETPROWS_BE_PORT: "5003"
-      # Host WiFi address detected by start.sh, for the clickable
-      # in-app phone link (the container cannot see it itself).
-      POCKETPROWS_LAN_IP: "${POCKETPROWS_LAN_IP:-}"
     volumes:
       - pocketprows-data:/data
-    # Backend published on 127.0.0.1 only: never directly on the LAN.
-    # Phones reach it only through the frontend proxy, so the
-    # concierge/admin/email-send endpoints are not LAN-exposed.
     ports:
       - "127.0.0.1:${POCKETPROWS_BE_PORT:-5003}:5003"
 
@@ -42,10 +36,8 @@ services:
       POCKETPROWS_BE_HOST: backend
       POCKETPROWS_BE_PORT: "5003"
       POCKETPROWS_FE_PORT: "3003"
-    # Frontend published on all interfaces so a phone on the same
-    # WiFi can open the phone link start.sh prints.
     ports:
-      - "0.0.0.0:${POCKETPROWS_FE_PORT:-3003}:3003"
+      - "127.0.0.1:${POCKETPROWS_FE_PORT:-3003}:3003"
     depends_on:
       - backend
 
