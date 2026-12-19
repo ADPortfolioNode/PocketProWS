@@ -11,13 +11,9 @@ const beHost = process.env.POCKETPROWS_BE_HOST || "127.0.0.1";
 
 export default defineConfig({
   plugins: [react()],
-  // host 0.0.0.0 (not vite's "localhost", which can resolve to ::1 and
-  // leave 127.0.0.1 unbound): the health check and printed URL work,
-  // and a phone on the same WiFi can open the phone link. The backend
-  // stays on 127.0.0.1 — phones reach it only through this proxy, so
-  // the concierge/admin/email-send endpoints are never directly on
-  // the LAN.
-  server: { host: "0.0.0.0", port: fePort, strictPort: true, proxy: { "/api": `http://${beHost}:${bePort}` } },
-  preview: { host: "0.0.0.0", port: fePort, strictPort: true, proxy: { "/api": `http://${beHost}:${bePort}` } },
+  // host is pinned to 127.0.0.1: vite's default "localhost" can resolve to
+  // ::1, which would leave 127.0.0.1 unbound and break the health check
+  // and the printed URL. The backend also binds 127.0.0.1.
+  server: { host: "127.0.0.1", port: fePort, strictPort: true, proxy: { "/api": `http://${beHost}:${bePort}` } },
   test: { environment: "jsdom" },
 });
