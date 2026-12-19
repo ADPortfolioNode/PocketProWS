@@ -13,7 +13,7 @@ COPY . .
 
 EXPOSE 3003
 
-# vite.config.js pins the dev server to 127.0.0.1 for the native flow;
-# inside the container it must bind 0.0.0.0 or the published port cannot
-# reach it. The CLI flags override the config's host/port.
+# The dev server binds 0.0.0.0 (vite.config.js, and these CLI flags) so
+# the published port reaches it and a phone on the same WiFi can open
+# the phone link. The backend stays 127.0.0.1-published/proxied.
 CMD ["./node_modules/.bin/vite", "--host", "0.0.0.0", "--port", "3003", "--strictPort"]

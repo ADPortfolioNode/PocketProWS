@@ -66,6 +66,39 @@ const STEP_GUIDE = {
   follow_up: "Run the agents to surface follow-ups that are due, use the drafts they prepare, and mark steps done as the work gets done.",
 };
 
+// Clickable phone link in the header (Deo: "wifi links for all
+// pocketpro" + clickable add-on). The backend supplies this
+// computer's LAN address (GET /api/wifi-link; start.sh passes the
+// host address in, native + Docker); the port is this page's real
+// frontend port, so a port+1 bump is reflected. Already on the LAN
+// address (the phone itself)? The link is simply this origin. No
+// usable address: plain words, no invented link. The backend stays
+// on 127.0.0.1/proxied — this link opens the frontend only.
+function WifiLink() {
+  const [lanIp, setLanIp] = useState(undefined);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/wifi-link")
+      .then((r) => r.json())
+      .then((d) => { if (live) setLanIp(d.lan_ip || null); })
+      .catch(() => { if (live) setLanIp(null); });
+    return () => { live = false; };
+  }, []);
+  const { protocol, hostname, port } = window.location;
+  const onLan = hostname && !["localhost", "127.0.0.1", "::1"].includes(hostname);
+  const host = onLan ? hostname : lanIp;
+  if (!host) {
+    return lanIp === undefined ? null
+      : <span className="ppws-wifi-link is-plain">📱 Phone link: could not find your WiFi address — use the localhost link on this computer</span>;
+  }
+  const href = `${protocol}//${host}${port ? `:${port}` : ""}`;
+  return (
+    <a className="ppws-wifi-link" href={href} title="Anyone on the same WiFi can open this link too — only use it on a network you trust.">
+      📱 Open on your phone (same WiFi): {href}
+    </a>
+  );
+}
+
 // A minimized workflow panel: the step is still on the page (its anchor
 // target exists and the workflow cards still land here), but it takes a
 // single slim bar until the user opens it or the workflow reaches it.
@@ -716,6 +749,7 @@ export default function App() {
       <nav className="navbar sticky-top ppws-navbar">
         <div className="container d-flex align-items-center gap-2 flex-wrap py-1">
           <a className="navbar-brand ppws-brand" href="#top">PocketProWS <span className="ppws-brand-sub">— Recruiter Workstation</span></a>
+          <WifiLink />
           <div className="d-flex align-items-center gap-2 ms-auto flex-wrap">
             {(() => {
               // The server answering /api calls must identify itself as

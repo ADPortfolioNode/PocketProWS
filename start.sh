@@ -31,6 +31,8 @@ cd "$SCRIPT_DIR"
 
 # shellcheck source=scripts/resolve_host_ports.sh
 . "${SCRIPT_DIR}/scripts/resolve_host_ports.sh"
+# shellcheck source=scripts/wifi_link.sh
+. "${SCRIPT_DIR}/scripts/wifi_link.sh"
 
 # --- Flags ---
 BUILD=false
@@ -237,6 +239,17 @@ resolve_pocketprows_ports || {
     exit 1
 }
 export POCKETPROWS_BE_PORT POCKETPROWS_FE_PORT
+# WiFi phone link: detect this computer's LAN address (bounded, never
+# fatal; POCKETPROWS_LAN_IP overrides) and export it so the backend —
+# native or in Docker, where it cannot see the host WiFi address — can
+# supply it to the clickable in-app header link. The frontend binds
+# 0.0.0.0; the backend stays on 127.0.0.1/proxied, so the concierge,
+# admin and email-send endpoints are never directly on the LAN.
+LAN_IP="$(detect_lan_ip || true)"
+if [ -n "${LAN_IP}" ]; then
+    POCKETPROWS_LAN_IP="${LAN_IP}"
+    export POCKETPROWS_LAN_IP
+fi
 echo "Backend host port: ${POCKETPROWS_BE_PORT}"
 echo "Frontend host port: ${POCKETPROWS_FE_PORT}"
 
@@ -400,6 +413,7 @@ print_success() {
     echo ""
     echo "  Backend:  http://127.0.0.1:${POCKETPROWS_BE_PORT}/api/health"
     echo "  Frontend: http://127.0.0.1:${POCKETPROWS_FE_PORT}"
+    print_wifi_link "${POCKETPROWS_FE_PORT}"
     echo ""
     echo "To view logs, run:"
     if [ "${DOCKER_MODE}" = true ]; then
