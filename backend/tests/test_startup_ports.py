@@ -105,3 +105,15 @@ def test_backend_and_frontend_never_share_a_port():
     })
     assert result.returncode == 0, result.stderr
     assert f"BE={port} FE={port + 1}" in result.stdout
+
+
+def test_port_standard_shape():
+    root = Path(__file__).resolve().parents[2]
+    start = (root / "start.sh").read_text()
+    resolver = (root / "scripts" / "resolve_host_ports.sh").read_text()
+    assert '("0.0.0.0", port)' in resolver
+    assert '("127.0.0.1", port)' in resolver
+    assert "ws_run_bounded 5" in resolver  # stub-safe proven Python
+    assert "port is already allocated" in start  # compose-up +1 retry
+    assert "is busy — using" in start
+    assert "--connect-timeout 2 --max-time 3" in start

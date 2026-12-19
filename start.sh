@@ -135,7 +135,7 @@ free_frontend_modules() {
                 PPWS_FE_WIN="$(cygpath -w "${SCRIPT_DIR}/frontend" 2>/dev/null || true)"
                 if [ -n "${PPWS_FE_WIN}" ]; then
                     export PPWS_FE_WIN
-                    powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.ProcessId -ne \$PID -and ((\$_.ExecutablePath -like \"\$env:PPWS_FE_WIN*\") -or (\$_.CommandLine -like \"*\$env:PPWS_FE_WIN*\")) } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
+                    ws_run_bounded 30 powershell.exe -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Where-Object { \$_.ProcessId -ne \$PID -and ((\$_.ExecutablePath -like \"\$env:PPWS_FE_WIN*\") -or (\$_.CommandLine -like \"*\$env:PPWS_FE_WIN*\")) } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
                     sleep 1
                     rm -rf frontend/node_modules 2>/dev/null || true
                 fi
@@ -171,7 +171,7 @@ run_build() {
         else
             echo "Creating the venv..."
         fi
-        "${PY_CMD[@]}" -m venv .venv
+        ws_run_bounded 300 "${PY_CMD[@]}" -m venv .venv || { echo "ERROR: Could not create the venv." >&2; exit 1; }
     fi
 
     local pip
@@ -181,7 +181,7 @@ run_build() {
         exit 1
     fi
     echo "Installing backend deps..."
-    "${pip}" install -r backend/requirements-dev.txt
+    ws_run_bounded 900 "${pip}" install -r backend/requirements-dev.txt || { echo "ERROR: Backend deps install failed or took too long." >&2; exit 1; }
 
     if ! command -v npm >/dev/null 2>&1; then
         echo "ERROR: 'npm' not found. Install Node.js, then run ./start.sh --build again." >&2
@@ -190,13 +190,13 @@ run_build() {
     if [ "${from_scratch}" = true ]; then
         echo "Installing frontend deps (clean, from the lockfile)..."
         free_frontend_modules
-        (cd frontend && npm ci)
+        (cd frontend && ws_run_bounded 900 npm ci) || { echo "ERROR: Frontend install failed or took too long." >&2; exit 1; }
     else
         echo "Installing frontend deps..."
-        (cd frontend && npm install)
+        (cd frontend && ws_run_bounded 900 npm install) || { echo "ERROR: Frontend install failed or took too long." >&2; exit 1; }
     fi
     echo "Building the frontend..."
-    (cd frontend && npm run build)
+    (cd frontend && ws_run_bounded 900 npm run build) || { echo "ERROR: Frontend build failed or took too long." >&2; exit 1; }
 }
 
 # Native build + preflight. Docker mode skips both: the images carry
@@ -249,23 +249,27 @@ if [ "${DOCKER_MODE}" = true ]; then
         echo "— or run ./start.sh --native for the local venv/Vite flow." >&2
         exit 1
     fi
-    if ! docker compose version >/dev/null 2>&1; then
+    if ! ws_run_bounded 15 docker compose version >/dev/null 2>&1; then
         echo "ERROR: 'docker compose' is not available. Update Docker Desktop, then run again" >&2
         echo "— or run ./start.sh --native for the local venv/Vite flow." >&2
         exit 1
     fi
-    if ! docker info >/dev/null 2>&1; then
+    if ! ws_run_bounded 15 docker info >/dev/null 2>&1; then
         echo "ERROR: Docker is installed but not running. Start Docker Desktop, then run again" >&2
         echo "— or run ./start.sh --native for the local venv/Vite flow." >&2
         exit 1
     fi
     if [ "${BUILD}" = true ]; then
-        echo "Building the Docker images from scratch..."
-        docker compose build --no-cache
+        echo "Building the Docker images from scratch (gives up after 30 minutes)..."
+        ws_run_bounded 1800 docker compose build --no-cache || { echo "ERROR: Docker build failed or took too long. Is Docker Desktop running? Or run ./start.sh --native." >&2; exit 1; }
     elif [ "${REBUILD}" = true ]; then
-        echo "Building the Docker images..."
-        docker compose build
+        echo "Building the Docker images (gives up after 15 minutes)..."
+        ws_run_bounded 900 docker compose build || { echo "ERROR: Docker build failed or took too long. Is Docker Desktop running? Or run ./start.sh --native." >&2; exit 1; }
     fi
+    # Re-resolve after the build: a holder appearing during a long
+    # build must not make the earlier check stale.
+    resolve_pocketprows_ports || { echo "ERROR: Unable to resolve host ports." >&2; exit 1; }
+    export POCKETPROWS_BE_PORT POCKETPROWS_FE_PORT
     # Session record BEFORE `up`: if the up fails partway (a port the
     # resolver could not see being the known case), the half-created
     # stack must still be stoppable — stop-dev.sh keys its compose down
@@ -276,22 +280,59 @@ if [ "${DOCKER_MODE}" = true ]; then
         echo "POCKETPROWS_FE_PORT=${POCKETPROWS_FE_PORT}"
     } > /tmp/pocketprows-session.env
     echo "Starting the PocketProWS Docker stack..."
-    # A failed `up` (e.g. a port taken between resolving and starting)
-    # stops only this app's own half-created stack and says so plainly;
-    # another app holding a port is never stopped to make room.
-    if [ "${NO_BUILD}" = true ]; then
-        UP_CMD="docker compose up -d --no-build"
-    else
-        UP_CMD="docker compose up -d"
-    fi
-    # shellcheck disable=SC2086
-    if ! ${UP_CMD}; then
-        echo "ERROR: PocketProWS could not start its Docker stack (see the Docker message above)." >&2
-        echo "If a port was taken in the meantime, just run ./start.sh again — it will pick the next free port. Nothing else was stopped." >&2
-        docker compose down >/dev/null 2>&1 || true
+    # +1 retry: if Docker says a port is taken (probe/Docker disagree
+    # on Windows, or a holder appeared after the check), bump the named
+    # port, re-resolve, retry — bounded 10, plain busy words, never
+    # stop the other app.
+    attempt=0
+    while :; do
+        {
+            echo "POCKETPROWS_MODE=docker"
+            echo "POCKETPROWS_BE_PORT=${POCKETPROWS_BE_PORT}"
+            echo "POCKETPROWS_FE_PORT=${POCKETPROWS_FE_PORT}"
+        } > /tmp/pocketprows-session.env
+        UP_LOG="$(mktemp)"; rc=0
+        if [ "${NO_BUILD}" = true ]; then
+            ws_run_bounded 900 docker compose up -d --no-build >"${UP_LOG}" 2>&1 || rc=$?
+        else
+            ws_run_bounded 900 docker compose up -d >"${UP_LOG}" 2>&1 || rc=$?
+        fi
+        cat "${UP_LOG}"
+        if [ "${rc}" -eq 0 ]; then rm -f "${UP_LOG}"; break; fi
+        if [ "${rc}" -eq 124 ]; then
+            rm -f "${UP_LOG}"
+            echo "ERROR: Docker took too long to start and this stopped waiting. Check Docker Desktop, then retry — or ./start.sh --native." >&2
+            ws_run_bounded 120 ws_run_bounded 120 docker compose down >/dev/null 2>&1 || true
+            rm -f /tmp/pocketprows-session.env
+            exit 1
+        fi
+        if grep -qiE "port is already allocated|address already in use|bind.*failed|ports are not available" "${UP_LOG}" \
+            && [ "${attempt}" -lt 10 ]; then
+            attempt=$((attempt + 1)); bumped=""
+            if grep -q ":${POCKETPROWS_FE_PORT}" "${UP_LOG}"; then
+                echo "Port ${POCKETPROWS_FE_PORT} is busy — using $((POCKETPROWS_FE_PORT + 1)) for the frontend instead. Nothing else was stopped."
+                POCKETPROWS_FE_PORT=$((POCKETPROWS_FE_PORT + 1)); bumped=1
+            fi
+            if grep -q ":${POCKETPROWS_BE_PORT}" "${UP_LOG}"; then
+                echo "Port ${POCKETPROWS_BE_PORT} is busy — using $((POCKETPROWS_BE_PORT + 1)) for the backend instead. Nothing else was stopped."
+                POCKETPROWS_BE_PORT=$((POCKETPROWS_BE_PORT + 1)); bumped=1
+            fi
+            if [ -z "${bumped}" ]; then
+                echo "A port is busy — adding one and retrying. Nothing else was stopped."
+                POCKETPROWS_FE_PORT=$((POCKETPROWS_FE_PORT + 1)); POCKETPROWS_BE_PORT=$((POCKETPROWS_BE_PORT + 1))
+            fi
+            rm -f "${UP_LOG}"
+            ws_run_bounded 120 ws_run_bounded 120 docker compose down >/dev/null 2>&1 || true
+            resolve_pocketprows_ports || { echo "ERROR: Unable to resolve host ports." >&2; exit 1; }
+            export POCKETPROWS_BE_PORT POCKETPROWS_FE_PORT
+            continue
+        fi
+        rm -f "${UP_LOG}"
+        echo "ERROR: PocketProWS could not start its Docker stack (see the Docker message above). Nothing else was stopped." >&2
+        ws_run_bounded 120 ws_run_bounded 120 docker compose down >/dev/null 2>&1 || true
         rm -f /tmp/pocketprows-session.env
         exit 1
-    fi
+    done
 else
     "${VENV_PY}" -m uvicorn backend.main:app --host 127.0.0.1 --port "${POCKETPROWS_BE_PORT}" > /tmp/pocketprows-be.log 2>&1 &
     BE_PID=$!
@@ -319,7 +360,7 @@ wait_for() {
     local timeout="$2"
     local tries=0
     while [ "$tries" -lt "$timeout" ]; do
-        if curl -s -f "$url" >/dev/null 2>&1; then
+        if curl -s -f --connect-timeout 2 --max-time 3 "$url" >/dev/null 2>&1; then
             return 0
         fi
         sleep 1
@@ -336,8 +377,8 @@ fail_startup() {
     fi
     if [ "${DOCKER_MODE}" = true ]; then
         echo "--- container logs (tail) ---" >&2
-        docker compose logs --tail 20 >&2 || true
-        docker compose down >/dev/null 2>&1 || true
+        ws_run_bounded 20 docker compose logs --tail 20 >&2 || true
+        ws_run_bounded 120 docker compose down >/dev/null 2>&1 || true
         rm -f /tmp/pocketprows-session.env
     else
         echo "--- backend log (tail) ---" >&2
@@ -378,7 +419,7 @@ fi
 # 404s against it — require the app identity before calling it up.
 paired=""
 for _try in 1 2 3 4 5 6 7 8 9 10; do
-    if curl -s "http://127.0.0.1:${POCKETPROWS_FE_PORT}/api/health" | grep -Eq '"app": ?"PocketProWS"'; then
+    if curl -s --connect-timeout 2 --max-time 3 "http://127.0.0.1:${POCKETPROWS_FE_PORT}/api/health" | grep -Eq '"app": ?"PocketProWS"'; then
         paired=1
         break
     fi
