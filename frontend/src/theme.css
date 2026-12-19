@@ -126,6 +126,28 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.45);
   color: #fff;
 }
+/* Clickable WiFi phone link in the navbar: light text on the dark
+   navbar (contrast-checked), underlined so it reads as a link. */
+.ppws-wifi-link {
+  color: #b9ecd2;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.ppws-wifi-link:hover,
+.ppws-wifi-link:focus {
+  color: #fff;
+}
+.ppws-wifi-link.is-plain {
+  color: rgba(255, 255, 255, 0.82);
+  text-decoration: none;
+  font-weight: 500;
+}
 
 /* ---------- Hero ---------- */
 .ppws-hero {
