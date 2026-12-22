@@ -21,6 +21,7 @@ never in code, never in chat):
   POCKETPROWS_SMTP_FROM      optional From address (default: the user)
 """
 import os
+import re
 import smtplib
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -53,12 +54,28 @@ def _config() -> dict:
             "missing": [k for k in REQUIRED if not env[k]]}
 
 
+TEST_SUBJECT = "PocketProWS first-send check"
+TEST_BODY = ("This is the PocketProWS first-send check.\n\n"
+             "If you are reading this in your own mailbox, PocketProWS "
+             "can send through the SMTP settings in its local .env.\n\n"
+             "No recruiter mail was queued or sent for this check. "
+             "Real sends still hold for your exact review and approval "
+             "before anything goes out.\n\n"
+             "— PocketProWS")
+
+
+def test_preview() -> dict:
+    """The exact test message, shown for review before any send."""
+    return {"subject": TEST_SUBJECT, "body": TEST_BODY}
+
+
 def status() -> dict:
     """What the UI needs: is email configured, and as whom."""
     cfg = _config()
     return {"configured": not cfg["missing"],
             "from": cfg["from"] if not cfg["missing"] else "",
-            "missing": cfg["missing"]}
+            "missing": cfg["missing"],
+            "test_preview": test_preview()}
 
 
 def send(to: str, subject: str, body: str, attachment: dict = None) -> dict:
@@ -90,3 +107,17 @@ def send(to: str, subject: str, body: str, attachment: dict = None) -> dict:
     return {"to": to, "subject": subject, "from": cfg["from"],
             "attachment": (attachment or {}).get("filename", ""),
             "at": datetime.now(timezone.utc).isoformat()}
+
+
+def send_test(to: str) -> dict:
+    """Send the one fixed first-send check message to the client's own
+    mailbox. Touches no profile, job, pack or queue — the only message
+    is this test, with the exact text test_preview() showed."""
+    to = (to or "").strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", to):
+        raise RuntimeError("test recipient must be a valid email address "
+                           "— use your own mailbox")
+    record = send(to, TEST_SUBJECT, TEST_BODY)
+    return {"test": True, "emailed": record,
+            "recruiter_mail_queued": False,
+            "recruiter_mail_sent": False}

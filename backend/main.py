@@ -41,6 +41,7 @@ from . import profiles as profiles_mod
 from . import agents as agents_mod
 from . import llm as llm_mod
 from .chat import answer as concierge_answer
+from .pocketpro_standard import architecture as _architecture, clones as _clones
 from .connectors.adzuna import AdzunaConnector
 from .connectors.arbeitnow import ArbeitnowConnector
 from .connectors.gated import GatedConnector
@@ -70,6 +71,14 @@ def health():
             "sources": [c.name for c in CONNECTORS],
             "free_sources": [c.name for c in FREE_CONNECTORS]}
 
+
+@app.get("/api/architecture")
+def architecture():
+    return _architecture()
+
+@app.get("/api/clones")
+def clones():
+    return _clones()
 
 @app.get("/api/sources")
 def sources():
@@ -329,6 +338,22 @@ def apply_packs_batch(profile_id: str, payload: dict):
 def mail_status():
     from . import mailer as mail_mod
     return mail_mod.status()
+
+
+@app.post("/api/mail/test")
+def mail_test(payload: dict):
+    """First-send check: one fixed test message to the client's own
+    mailbox, only with explicit approval of the exact text shown by
+    /api/mail/status test_preview (payload confirm: true, set by the
+    UI's review step). No profile, job or recruiter mail is touched."""
+    from . import mailer as mail_mod
+    if payload.get("confirm") is not True:
+        raise HTTPException(400, "sending the test requires your explicit "
+                                 "approval for this message (confirm)")
+    try:
+        return mail_mod.send_test(payload.get("to") or "")
+    except RuntimeError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.post("/api/profiles/{profile_id}/saved-jobs/{job_id}/email-application")

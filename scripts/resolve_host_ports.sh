@@ -38,24 +38,6 @@
 # and print a warning naming the problem.
 PY_CMD=()
 
-# Bounded runner: ws_run_bounded SECONDS command... (124 = timed out).
-ws_run_bounded() {
-    local limit="$1"; shift
-    if [ "$(type -t "$1" 2>/dev/null)" != "function" ]; then
-        if command -v timeout >/dev/null 2>&1; then timeout "$limit" "$@"; return $?; fi
-        if command -v gtimeout >/dev/null 2>&1; then gtimeout "$limit" "$@"; return $?; fi
-    fi
-    "$@" & local pid=$! waited=0
-    while kill -0 "$pid" 2>/dev/null; do
-        if [ "$waited" -ge "$limit" ]; then
-            kill "$pid" 2>/dev/null; sleep 2; kill -9 "$pid" 2>/dev/null
-            wait "$pid" 2>/dev/null; return 124
-        fi
-        sleep 1; waited=$((waited + 1))
-    done
-    wait "$pid"; return $?
-}
-
 find_python() {
     if [ "${#PY_CMD[@]}" -gt 0 ]; then
         return 0
@@ -69,14 +51,14 @@ find_python() {
         if ! command -v "${cmd[0]}" >/dev/null 2>&1; then
             continue
         fi
-        if ! ws_run_bounded 5 "${cmd[@]}" -c "import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)" >/dev/null 2>&1; then
+        if ! "${cmd[@]}" -c "import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)" >/dev/null 2>&1; then
             continue
         fi
         local ver
-        ver="$(ws_run_bounded 5 "${cmd[@]}" -c "import sys; print(sys.version_info[0], sys.version_info[1])" 2>/dev/null)"
+        ver="$("${cmd[@]}" -c "import sys; print(sys.version_info[0], sys.version_info[1])" 2>/dev/null)"
         if [ "$ver" = "3 12" ]; then
             PY_CMD=("${cmd[@]}")
-            echo "Using Python ${cmd[*]} ($(ws_run_bounded 5 "${cmd[@]}" --version 2>&1))" >&2
+            echo "Using Python ${cmd[*]} ($("${cmd[@]}" --version 2>&1))" >&2
             return 0
         fi
         if [ "${#fallback[@]}" -eq 0 ]; then
@@ -86,7 +68,7 @@ find_python() {
     done
     if [ "${#fallback[@]}" -gt 0 ]; then
         PY_CMD=("${fallback[@]}")
-        echo "Using Python ${fallback[*]} ($(ws_run_bounded 5 "${fallback[@]}" --version 2>&1))" >&2
+        echo "Using Python ${fallback[*]} ($("${fallback[@]}" --version 2>&1))" >&2
         local vmaj vmin
         read -r vmaj vmin <<< "$fallback_version"
         if [ "$vmaj" = "3" ] && [ -n "$vmin" ] && [ "$vmin" -ge 13 ] 2>/dev/null; then
@@ -113,12 +95,9 @@ host_port_in_use() {
         # the bind test misses, where SO_REUSEADDR lets our bind
         # succeed against a live listener — if something accepts a
         # connection, the port is held, full stop.
-        ws_run_bounded 5 "${PY_CMD[@]}" -c 'import errno, socket, sys
+        "${PY_CMD[@]}" -c 'import errno, socket, sys
 port = int(sys.argv[1])
-# Bind-test wildcard AND loopback (family standard): on Windows a
-# 127.0.0.1-only bind can succeed while another app holds 0.0.0.0.
-addrs = ((socket.AF_INET, ("0.0.0.0", port)),
-         (socket.AF_INET, ("127.0.0.1", port)),
+addrs = ((socket.AF_INET, ("0.0.0.0", port)), (socket.AF_INET, ("127.0.0.1", port)),
          (socket.AF_INET6, ("::1", port, 0, 0)))
 for family, addr in addrs:
     try:
@@ -155,11 +134,11 @@ sys.exit(1)' "$port" 2>/dev/null
 
     # Probe 3: ss / netstat listener listings.
     if command -v ss >/dev/null 2>&1; then
-        if ws_run_bounded 5 ss -ltn 2>/dev/null | grep -qE ":${port}[[:space:]]"; then
+        if ss -ltn 2>/dev/null | grep -qE ":${port}[[:space:]]"; then
             return 0
         fi
     elif command -v netstat >/dev/null 2>&1; then
-        if ws_run_bounded 5 netstat -ltn 2>/dev/null | grep -qE ":${port}[[:space:]]"; then
+        if netstat -ltn 2>/dev/null | grep -qE ":${port}[[:space:]]"; then
             return 0
         fi
     fi
@@ -170,7 +149,7 @@ sys.exit(1)' "$port" 2>/dev/null
     case "$(uname -s 2>/dev/null || echo unknown)" in
         MINGW*|MSYS*|CYGWIN*)
             if command -v powershell.exe >/dev/null 2>&1; then
-                if ws_run_bounded 10 powershell.exe -NoProfile -NonInteractive -Command \
+                if powershell.exe -NoProfile -Command \
                     "if (Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1) { exit 0 } else { exit 1 }" \
                     >/dev/null 2>&1; then
                     return 0

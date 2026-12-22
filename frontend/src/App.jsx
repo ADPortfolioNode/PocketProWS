@@ -120,6 +120,64 @@ function SubmitControl({ job, packs, onSubmit }) {
   return <button className="btn btn-sm btn-success" onClick={() => onSubmit(job)}>Submit application</button>;
 }
 
+
+// First-send check: one fixed test message to your own mailbox.
+// Compose (your address) -> review the exact subject/body -> only
+// "Approve and send test" posts, with confirm: true. No profile,
+// job or recruiter mail is touched by this check.
+function TestEmail() {
+  const [mail, setMail] = useState(null);
+  const [to, setTo] = useState("");
+  const [stage, setStage] = useState("edit");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  useEffect(() => {
+    fetch("/api/mail/status").then((r) => r.json()).then(setMail)
+      .catch(() => setMail({ configured: false, missing: [] }));
+  }, []);
+  if (mail === null) return <div className="ppws-email"><p className="mb-1">Checking email…</p></div>;
+  const preview = mail.test_preview || { subject: "", body: "" };
+  const send = async () => {
+    setBusy(true); setMsg("");
+    try {
+      const r = await fetch("/api/mail/test", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to, confirm: true }),
+      });
+      const res = await r.json().catch(() => ({}));
+      if (!r.ok) { setMsg(`Not sent: ${res.detail || `the server returned ${r.status}`}`); setStage("edit"); return; }
+      setStage("sent");
+      setMsg(`Test sent to ${res.emailed.to} — check that mailbox. No recruiter mail was queued or sent.`);
+    } catch { setMsg("Not sent: could not reach the server — check the app is still running."); setStage("edit"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="ppws-email ppws-test-email">
+      <p className="mb-1"><strong>Email first-send check</strong> — prove sending works with one test message to your own mailbox. Nothing else is queued or sent.</p>
+      {!mail.configured ? (
+        <p className="mb-1">Email is not configured yet — add {mail.missing && mail.missing.length ? mail.missing.join(", ") : "the POCKETPROWS_SMTP_* settings"} to the app's local .env (never in chat) and restart, then run this check.</p>
+      ) : stage === "sent" ? (
+        <p className="ppws-email-sent">{msg}</p>
+      ) : stage === "edit" ? (
+        <>
+          {msg && <p className="ppws-email-error">{msg}</p>}
+          <label className="ppws-email-field">Send the test to (your own mailbox)
+            <input className="form-control" type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder="you@example.com" />
+          </label>
+          <button className="btn btn-sm ppws-btn-accent" disabled={!to.includes("@")} onClick={() => setStage("review")}>Review test send</button>
+        </>
+      ) : (
+        <>
+          <p className="mb-1">Send to <strong>{to}</strong> from <strong>{mail.from}</strong> — subject “{preview.subject}”. This is the exact message:</p>
+          <pre className="ppws-doc-view-text">{preview.body}</pre>
+          <button className="btn btn-sm ppws-btn-accent" disabled={busy} onClick={send}>{busy ? "Sending…" : "Approve and send test"}</button>
+          <button className="btn btn-sm btn-outline-secondary ms-2" disabled={busy} onClick={() => setStage("edit")}>Back to edit</button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function EmailApplication({ profileId, job, pack, docs, clientName, onSent, submitMode = false }) {
   const [mail, setMail] = useState(null);
   const [to, setTo] = useState("");
@@ -240,6 +298,7 @@ export default function App() {
   // source of truth); without one it lives in this session only.
   const [chatLog, setChatLog] = useState([]);
   const [chatBusy, setChatBusy] = useState(false);
+  const [chatMeta, setChatMeta] = useState(null);
   const chatLogRef = useRef(null);
   const [interview, setInterview] = useState(null);
   const [interviewA, setInterviewA] = useState("");
@@ -453,6 +512,7 @@ export default function App() {
     try {
       const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, profile_id: activeId }) });
       const res = await r.json();
+      setChatMeta(res);
       if (res.history) {
         // Server history is the truth; attach this turn's job cards to
         // the concierge's latest message.
@@ -1124,6 +1184,7 @@ export default function App() {
                   <p className="ppws-source-group"><span className="ppws-source-group-label">Free — no key:</span> <span className="badge ppws-source-badge">Remotive</span> <span className="badge ppws-source-badge">RemoteOK</span> <span className="badge ppws-source-badge">Arbeitnow</span> <span className="badge ppws-source-badge">Web search</span></p>
                   <p className="ppws-source-group"><span className="ppws-source-group-label">Gated — no public search API:</span> <span className="badge ppws-source-badge is-gated">Indeed</span> <span className="badge ppws-source-badge is-gated">Dice</span> <span className="badge ppws-source-badge is-gated">Monster</span></p>
                 </div>
+                <TestEmail />
               </div>
             </section>
           </div>
@@ -1157,7 +1218,7 @@ export default function App() {
                   <div className="col-12 col-md-8">
                     <div className="ppws-concierge-head">
                       <div className={`ppws-avatar${chatBusy ? " is-thinking" : ""}`} aria-hidden="true"><span className="ppws-avatar-lens" /></div>
-                      <h2 className="ppws-card-title">Concierge recruiter</h2>
+                      <h2 className="ppws-card-title">Concierge recruiter — chat face · main IO</h2>
                     </div>
                     {active?.workflow?.current_step && <p className="ppws-topic-line">Topic: {WORKFLOW_LABELS[active.workflow.current_step] || active.workflow.current_step} · step {(active.workflow.steps || []).findIndex((s) => s.step === active.workflow.current_step) + 1} of {(active.workflow.steps || []).length} — one conversation for every topic.</p>}
                     <p>Hi! I&rsquo;m your friendly recruiter concierge. The resume comes first — add it under Documents and I pull the skills from it — then I ask who our client is (the client seeks work, the employer hires) and go one question at a time. Each answer is saved into that profile&rsquo;s resource, and I tell you what I saved. Every question says why I&rsquo;m asking it, and in the chat below you can ask me &ldquo;explain my workflow&rdquo; anytime — I&rsquo;ll walk the whole process and show exactly where this client stands in it.</p>
@@ -1201,11 +1262,12 @@ export default function App() {
                           )}
                         </div>
                       ))}
+                      {chatMeta?.inference && <div className="ppws-msg ppws-msg-bot" aria-label="concierge inference"><strong>Concierge inference:</strong> {chatMeta.inference}<div aria-label="concierge timeline">{(chatMeta.timeline||[]).map(t=><span key={t.node}>● {t.node} </span>)}</div><div>Agentic clones: {(chatMeta.clones?.clones||[]).map(c=>`${c.id}: ${c.specialty}`).join(" · ")}</div></div>}
                       {chatBusy && <div className="ppws-msg ppws-msg-bot ppws-msg-typing">Thinking…</div>}
                     </div>
                     <form className="d-flex flex-column flex-sm-row gap-2 mt-2" onSubmit={(e) => { e.preventDefault(); ask(); }}>
                       <input className="form-control" aria-label="concierge question" value={chatQ} onChange={(e) => setChatQ(e.target.value)} placeholder="Ask about a role, skill or location…" disabled={chatBusy} />
-                      <button className="btn ppws-btn-outline" type="submit" disabled={chatBusy}>{chatBusy ? "Asking…" : "Ask"}</button>
+                      <button className="btn ppws-btn-outline" type="submit" disabled={chatBusy}>{chatBusy ? "Asking…" : "Ask"}</button><button className="btn btn-sm ppws-btn-outline" type="button" onClick={()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR){setChatLog(log=>[...log,{role:"assistant",text:"Voice is not supported in this browser — typing uses the same concierge."}]);return;} const rec=new SR(); rec.onresult=e=>ask(e.results[0][0].transcript); rec.start();}}>Talk</button>
                       {chatLog.length > 0 && <button className="btn btn-sm btn-link ppws-chat-clear" type="button" onClick={clearChat}>Clear chat</button>}
                     </form>
                   </div>
