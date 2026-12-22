@@ -190,6 +190,14 @@ forms are still never touched. Settings live in the local `.env` (never in code 
 is the Gmail address, and the password is an app password created in
 the Google account's security settings.
 
+**First-send check:** before any real send, Resources → **Email
+first-send check** sends one fixed test message to your own mailbox —
+compose your address, review the exact subject/body, then **Approve
+and send test**. The backend requires the same explicit approval
+(`POST /api/mail/test`, `confirm: true`); no profile, job or
+recruiter mail is queued or sent by the check. Settings stay in the
+local `.env` only (see `.env.example` for the names).
+
 **Submitting an application** (`backend/submission.py`): once a
 job's pack is built — everything collected — the job lead gains a
 **Submit application** button. It opens the submission panel: a

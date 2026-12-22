@@ -38,6 +38,7 @@ import re
 from . import llm as llm_mod
 from . import profiles as profiles_mod
 from .vector_store import search_jobs_text, search_profile_text
+from .pocketpro_standard import architecture, clones, infer
 
 # Status routing: short words match as whole words only, so "update my
 # resume" does NOT route to status ("update" is not a status word at all).
@@ -132,6 +133,9 @@ def answer(question: str, profile_id: str = "", mode: str = "") -> dict:
     the UI renders the transcript from one source of truth."""
     history = profiles_mod.get_chat(profile_id) if profile_id else None
     res = _answer_once((question or "").strip(), profile_id, mode, history or [])
+    res.update(infer(question,res.get("answer",""),res.get("jobs")))
+    res["architecture"]=architecture(); res["clones"]=clones((question or "PocketProWS task")[:80])
+    res["timeline"]=[{"node":n,"lit":True} for n in ("heard","understood","worked","inferred","next")]
     if profile_id and history is not None and mode != "interview" and (question or "").strip():
         profiles_mod.append_chat(profile_id, "user", (question or "").strip())
         updated = profiles_mod.append_chat(profile_id, "assistant", res["answer"])

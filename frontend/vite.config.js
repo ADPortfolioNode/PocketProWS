@@ -14,6 +14,6 @@ export default defineConfig({
   // host is pinned to 127.0.0.1: vite's default "localhost" can resolve to
   // ::1, which would leave 127.0.0.1 unbound and break the health check
   // and the printed URL. The backend also binds 127.0.0.1.
-  server: { host: "127.0.0.1", port: fePort, strictPort: true, proxy: { "/api": `http://${beHost}:${bePort}` } },
+  server: { host: "0.0.0.0", port: fePort, strictPort: true, proxy: { "/api": `http://${beHost}:${bePort}` } },
   test: { environment: "jsdom" },
 });

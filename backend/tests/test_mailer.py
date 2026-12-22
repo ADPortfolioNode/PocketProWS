@@ -159,3 +159,45 @@ def test_send_without_pack_is_refused(monkeypatch):
     assert r.status_code == 400
     assert "apply pack" in r.json()["detail"]
     assert _FakeSMTP.sent == []
+
+
+def test_first_send_check_holds_for_approval_then_sends_one_test(monkeypatch):
+    _configured(monkeypatch)
+    st = client.get("/api/mail/status").json()
+    assert st["configured"] is True
+    assert st["test_preview"]["subject"] == "PocketProWS first-send check"
+    assert "No recruiter mail was queued or sent" in st["test_preview"]["body"]
+    # Reviewing/preparing is not sending: no approval, no message.
+    r = client.post("/api/mail/test", json={"to": "deoism+muse@gmail.com"})
+    assert r.status_code == 400
+    assert "approval" in r.json()["detail"]
+    assert _FakeSMTP.sent == []
+    # Bad recipient refused, still nothing sent.
+    r = client.post("/api/mail/test",
+                    json={"to": "not-an-email", "confirm": True})
+    assert r.status_code == 400
+    assert _FakeSMTP.sent == []
+    # Approved: exactly one fixed test message, nothing else.
+    r = client.post("/api/mail/test",
+                    json={"to": "deoism+muse@gmail.com", "confirm": True})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["test"] is True
+    assert out["emailed"]["to"] == "deoism+muse@gmail.com"
+    assert out["recruiter_mail_queued"] is False
+    assert out["recruiter_mail_sent"] is False
+    assert len(_FakeSMTP.sent) == 1
+    msg = _FakeSMTP.sent[0]
+    assert msg["To"] == "deoism+muse@gmail.com"
+    assert msg["Subject"] == st["test_preview"]["subject"]
+    assert msg.get_body(("plain",)).get_content().strip() == \
+        st["test_preview"]["body"].strip()
+    assert list(msg.iter_attachments()) == []
+
+
+def test_first_send_check_unconfigured_names_missing(monkeypatch):
+    _unconfigured(monkeypatch)
+    r = client.post("/api/mail/test",
+                    json={"to": "deoism+muse@gmail.com", "confirm": True})
+    assert r.status_code == 400
+    assert "POCKETPROWS_SMTP_HOST" in r.json()["detail"]

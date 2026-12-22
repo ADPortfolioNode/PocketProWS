@@ -37,7 +37,7 @@ services:
       POCKETPROWS_BE_PORT: "5003"
       POCKETPROWS_FE_PORT: "3003"
     ports:
-      - "127.0.0.1:${POCKETPROWS_FE_PORT:-3003}:3003"
+      - "0.0.0.0:${POCKETPROWS_FE_PORT:-3003}:3003"
     depends_on:
       - backend
 
