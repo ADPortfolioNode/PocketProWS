@@ -294,6 +294,25 @@ def clear_chat(profile_id: str) -> bool:
     return True
 
 
+def get_parked_thought(profile_id: str) -> str:
+    """ADD-proof park-a-thought (standard 6), persisted per profile."""
+    p = get_profile(profile_id)
+    return (p.get("parked_thought") or "") if p else ""
+
+
+def set_parked_thought(profile_id: str, thought: str):
+    profiles = _load()
+    p = profiles.get(profile_id)
+    if not p:
+        return None
+    if thought:
+        p["parked_thought"] = thought
+    else:
+        p.pop("parked_thought", None)
+    _save(profiles)
+    return thought
+
+
 def get_pending_email(profile_id: str):
     """The concierge's in-flight email action for this profile (a pack
     send being composed / awaiting the client's approval), or None.

@@ -38,7 +38,7 @@ import re
 from . import llm as llm_mod
 from . import profiles as profiles_mod
 from .vector_store import search_jobs_text, search_profile_text
-from .pocketpro_standard import architecture, clones, infer
+from .pocketpro_standard import architecture, clones, focus_state, infer
 
 # Status routing: short words match as whole words only, so "update my
 # resume" does NOT route to status ("update" is not a status word at all).
@@ -135,6 +135,14 @@ def answer(question: str, profile_id: str = "", mode: str = "") -> dict:
     res = _answer_once((question or "").strip(), profile_id, mode, history or [])
     res.update(infer(question,res.get("answer",""),res.get("jobs")))
     res["architecture"]=architecture(); res["clones"]=clones((question or "PocketProWS task")[:80])
+    _wf = None; _parked = ""
+    if profile_id:
+        _prof = profiles_mod.get_profile(profile_id)
+        if _prof:
+            _wf = profiles_mod.workflow_state(_prof)
+            _parked = profiles_mod.get_parked_thought(profile_id)
+    res["focus"]=focus_state(_wf, _parked)
+    res["next_step"]=res["focus"]["next_step"]
     res["timeline"]=[{"node":n,"lit":True} for n in ("heard","understood","worked","inferred","next")]
     if profile_id and history is not None and mode != "interview" and (question or "").strip():
         profiles_mod.append_chat(profile_id, "user", (question or "").strip())
@@ -305,6 +313,41 @@ def _answer_once(q: str, profile_id: str = "", mode: str = "", history=None) -> 
         email_res = _email_turn(q, profile_id)
         if email_res is not None:
             return email_res
+    # ADD-proof (standard 6) + chat inspection (standard 9): park a
+    # thought, where-am-I / I'm lost, continue/next resume actual state
+    # (never search the literal word). Typed = tapped = voice: the Talk
+    # button and chips call this same answer() handler.
+    if q and mode != "interview":
+        low = q.lower().strip()
+        parked = profiles_mod.get_parked_thought(profile_id) if profile_id else ""
+        wf = None
+        if profile_id:
+            prof = profiles_mod.get_profile(profile_id)
+            if prof:
+                wf = profiles_mod.workflow_state(prof)
+        focus = focus_state(wf, parked)
+        if low == "park" or low.startswith("park "):
+            thought = q[5:].strip() if low.startswith("park ") else ""
+            if thought and profile_id:
+                profiles_mod.set_parked_thought(profile_id, thought)
+                return {"answer": f"Parked: {thought}. {focus['resume']}",
+                        "jobs": [], "mode": "park", "focus": focus}
+            if thought:
+                return {"answer": f"Parked for this conversation: {thought}. "
+                                  "Select a client profile and park it again "
+                                  "to keep it across restarts.",
+                        "jobs": [], "mode": "park", "focus": focus}
+            return {"answer": "Tell me what to park, like 'park call the recruiter'.",
+                    "jobs": [], "mode": "park", "focus": focus}
+        if low in ("where am i", "where am i?", "i'm lost", "im lost",
+                   "what was i doing", "what was i doing?"):
+            return {"answer": f"You are here: {focus['where_am_i']}. "
+                              f"{focus['next_step']} {focus['resume']}",
+                    "jobs": [], "mode": "focus", "focus": focus}
+        if low in ("continue", "next", "continue please"):
+            return {"answer": f"Picking up where you left off: "
+                              f"{focus['where_am_i']}. {focus['next_step']}",
+                    "jobs": [], "mode": "focus", "focus": focus}
     # Status questions go to the workflow agents' live status — real
     # numbers for the active profile, no LLM key needed.
     if profile_id and q and _is_status_question(q):

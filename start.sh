@@ -28,6 +28,17 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+START_TS=$(date +%s 2>/dev/null || echo 0)
+# Verbose start (PocketPro standard 7): a plain [step N] line before
+# every phase; silent start is a regression.
+step() { echo "[step $1] $2"; }
+echo "================================================="
+echo "PocketProWS starting (verbose PocketPro start)"
+echo "If you see no output at all, this script did not run."
+echo "PowerShell cannot run ./start.sh - use Git Bash (or start.ps1)."
+echo "Folder: $SCRIPT_DIR"
+echo "================================================="
+step 1 "Reading options and checking folders/config (values are never printed)"
 
 # shellcheck source=scripts/resolve_host_ports.sh
 . "${SCRIPT_DIR}/scripts/resolve_host_ports.sh"
@@ -68,6 +79,7 @@ done
 
 # --- Stop (data is kept) ---
 if [ "${DOWN}" = true ]; then
+    step 2 "Stopping PocketProWS (data is kept)"
     echo "Stopping PocketProWS (data is kept)..."
     bash "${SCRIPT_DIR}/stop-dev.sh"
     exit 0
@@ -201,7 +213,9 @@ run_build() {
 
 # Native build + preflight. Docker mode skips both: the images carry
 # their own Python/Node, and --build/--rebuild map to image builds below.
+step 2 "Checking runtime (Docker stack by default, --native for local venv/Vite)"
 if [ "${DOCKER_MODE}" = false ]; then
+    step 3 "Build/test phase if needed (long phases stream output - slow, not stuck)"
     if [ "${BUILD}" = true ]; then
         run_build true
     elif [ "${REBUILD}" = true ]; then
@@ -228,6 +242,7 @@ fi
 # --- Stop stale PocketProWS servers, then resolve ports ---
 # A stale server of this app holds its port; stopping it keeps the port.
 # Anything else holding the port gets a bump instead (never stopped).
+step 4 "Port check: bind-test wildcard + 127.0.0.1 + ::1; a busy port gets a plain message and the next port, the holder is never stopped"
 echo "Stopping any stale PocketProWS servers..."
 bash "${SCRIPT_DIR}/stop-dev.sh" >/dev/null 2>&1 || true
 sleep 1
@@ -241,6 +256,7 @@ echo "Backend host port: ${POCKETPROWS_BE_PORT}"
 echo "Frontend host port: ${POCKETPROWS_FE_PORT}"
 
 # --- Start ---
+step 5 "Starting servers (frontend binds 0.0.0.0 for WiFi; backend stays on 127.0.0.1 behind the frontend proxy so email-send endpoints are not directly LAN-exposed)"
 if [ "${DOCKER_MODE}" = true ]; then
     # Docker stack: same resolved host ports, same session record, same
     # health/pairing checks below — only the processes are containers.
@@ -364,6 +380,7 @@ fi
 # must be PocketProWS itself, not whatever else might hold a port.
 # Without curl that cannot be proven, so startup fails plainly instead
 # of claiming success (Git Bash ships curl; this is the honest path).
+step 6 "Identity checks (2): backend health, then PocketProWS identity through the frontend proxy - no ready link prints until both pass"
 if ! command -v curl >/dev/null 2>&1; then
     echo "ERROR: 'curl' was not found, so PocketProWS cannot check that it started correctly." >&2
     echo "Install curl (Git Bash includes it), then run ./start.sh again." >&2
@@ -392,17 +409,61 @@ if [ -z "${paired}" ]; then
     fail_startup
 fi
 
+# LAN IP detection (standard 3): LAN_IP / POCKETPROWS_LAN_IP override
+# wins; then Windows PowerShell/ipconfig (Git Bash), macOS getifaddr,
+# Linux ip route/hostname. Private ranges only; loopback/APIPA never
+# printed; no LAN = plain not-available, never a fake link.
+detect_lan_ip() {
+    local cand=""
+    case "$(uname -s 2>/dev/null || echo unknown)" in
+        MINGW*|MSYS*|CYGWIN*)
+            if command -v powershell.exe >/dev/null 2>&1; then
+                cand=$(powershell.exe -NoProfile -Command "Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { \$_.IPAddress -match '^(192\\.168\\.|10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)' } | Sort-Object -Property InterfaceMetric | Select-Object -First 1 -ExpandProperty IPAddress" 2>/dev/null | tr -d '\r' | head -1 || true)
+            fi
+            if [ -z "$cand" ] && command -v ipconfig.exe >/dev/null 2>&1; then
+                cand=$(ipconfig.exe 2>/dev/null | grep -Eo '(192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+)' | head -1 || true)
+            fi
+            ;;
+        Darwin*)
+            for iface in en0 en1 en2; do
+                cand=$(ipconfig getifaddr "$iface" 2>/dev/null || true)
+                [ -n "$cand" ] && break
+            done
+            ;;
+        *)
+            if command -v ip >/dev/null 2>&1; then
+                cand=$(ip route get 1.1.1.1 2>/dev/null | grep -Eo 'src [0-9.]+' | awk '{print $2}' | grep -E '^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -1 || true)
+            fi
+            if [ -z "$cand" ]; then
+                cand=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -1 || true)
+            fi
+            ;;
+    esac
+    [ -n "$cand" ] && echo "$cand"
+    return 0
+}
+
 print_success() {
     echo ""
     echo "================================================="
     echo "PocketProWS Started Successfully"
     echo "================================================="
     echo ""
-    echo "  Backend:  http://127.0.0.1:${POCKETPROWS_BE_PORT}/api/health"
-    echo "  Local:    http://127.0.0.1:${POCKETPROWS_FE_PORT} (this computer)"
+    step 7 "Ready links: network WiFi link PRIMARY (share this one), local identity-probed link second"
     LAN_IP="${LAN_IP:-${POCKETPROWS_LAN_IP:-}}"
-    if [ -z "$LAN_IP" ]; then LAN_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -1 || true); fi
-    if [ -n "$LAN_IP" ]; then echo "  Network:  http://${LAN_IP}:${POCKETPROWS_FE_PORT} (other devices on your WiFi; if it does not open, check firewall)"; else echo "  Network:  not available — no LAN address detected (never a fake link)"; fi
+    if [ -z "$LAN_IP" ]; then LAN_IP=$(detect_lan_ip || true); fi
+    if [ -n "$LAN_IP" ]; then
+        if curl -s -m 3 "http://${LAN_IP}:${POCKETPROWS_FE_PORT}/api/health" 2>/dev/null | grep -Eq '"app": ?"PocketProWS"'; then
+            echo "  Network:  http://${LAN_IP}:${POCKETPROWS_FE_PORT} (PRIMARY - share on your WiFi, verified answering as PocketProWS; anyone on the same WiFi can open it, only use a network you trust)"
+        else
+            echo "  Network:  http://${LAN_IP}:${POCKETPROWS_FE_PORT} (PRIMARY - share on your WiFi; not verified from this computer, if it does not open check the firewall; anyone on the same WiFi can open it)"
+        fi
+    else
+        echo "  Network:  not available - no LAN address detected (never a fake link); use the local link below"
+    fi
+    echo "  Local:    http://127.0.0.1:${POCKETPROWS_FE_PORT} (this computer, identity-probed)"
+    echo "  Backend:  http://127.0.0.1:${POCKETPROWS_BE_PORT}/api/health"
+    if [ "${START_TS:-0}" -gt 0 ] 2>/dev/null; then echo "  Total start time: $(( $(date +%s) - START_TS ))s"; fi
     echo ""
     echo "To view logs, run:"
     if [ "${DOCKER_MODE}" = true ]; then

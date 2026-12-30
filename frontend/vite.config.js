@@ -11,9 +11,10 @@ const beHost = process.env.POCKETPROWS_BE_HOST || "127.0.0.1";
 
 export default defineConfig({
   plugins: [react()],
-  // host is pinned to 127.0.0.1: vite's default "localhost" can resolve to
-  // ::1, which would leave 127.0.0.1 unbound and break the health check
-  // and the printed URL. The backend also binds 127.0.0.1.
+  // Never the name that can resolve to ::1 and leave 127.0.0.1 unbound.
+  // Frontend binds 0.0.0.0 (WiFi network link primary, standard 3);
+  // backend stays 127.0.0.1 behind this proxy.
   server: { host: "0.0.0.0", port: fePort, strictPort: true, proxy: { "/api": `http://${beHost}:${bePort}` } },
+  preview: { host: "0.0.0.0", port: fePort, strictPort: true, proxy: { "/api": `http://${beHost}:${bePort}` } },
   test: { environment: "jsdom" },
 });
