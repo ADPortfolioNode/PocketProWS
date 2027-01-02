@@ -1,2 +1,7 @@
 node_modules
 dist
+# A baked frontend/.env (VITE_API_URL=loopback) must never enter the
+# image: on the WiFi link it points the phone at itself (SBA PR #42).
+.env
+.env.*
+!.env.example

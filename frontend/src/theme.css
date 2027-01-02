@@ -1152,3 +1152,25 @@ body {
   font-weight: 600;
   color: var(--ppws-accent-dark);
 }
+
+/* Thread standard: fixed label + timestamp on every entry. */
+.ppws-thread-meta {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ppws-muted);
+  margin-bottom: 0.2rem;
+}
+.ppws-msg-user .ppws-thread-meta { color: #dbe4ee; }
+.ppws-topic-note .ppws-thread-meta { margin-bottom: 0.1rem; }
+/* Recursive spider tree under a job card. */
+.ppws-spider {
+  margin: 0.5rem 0 0.25rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--ppws-line);
+  border-radius: 0.6rem;
+  background-color: var(--ppws-card);
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+.ppws-spider-list { list-style: none; margin: 0; padding: 0; }

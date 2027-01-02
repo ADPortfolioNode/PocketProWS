@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { apiUrl } from "./api.js";
+import { appendThread, formatThreadTime, normalizeThread } from "./thread.js";
 
 // PocketProWS — Recruiter Workstation, single-page dashboard.
 //
@@ -132,7 +134,7 @@ function TestEmail() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   useEffect(() => {
-    fetch("/api/mail/status").then((r) => r.json()).then(setMail)
+    fetch(apiUrl("/api/mail/status")).then((r) => r.json()).then(setMail)
       .catch(() => setMail({ configured: false, missing: [] }));
   }, []);
   if (mail === null) return <div className="ppws-email"><p className="mb-1">Checking email…</p></div>;
@@ -140,7 +142,7 @@ function TestEmail() {
   const send = async () => {
     setBusy(true); setMsg("");
     try {
-      const r = await fetch("/api/mail/test", {
+      const r = await fetch(apiUrl("/api/mail/test"), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ to, confirm: true }),
       });
@@ -190,12 +192,12 @@ function EmailApplication({ profileId, job, pack, docs, clientName, onSent, subm
   const [ready, setReady] = useState(null);
 
   useEffect(() => {
-    fetch("/api/mail/status").then((r) => r.json()).then(setMail)
+    fetch(apiUrl("/api/mail/status")).then((r) => r.json()).then(setMail)
       .catch(() => setMail({ configured: false, missing: [] }));
   }, []);
   useEffect(() => {
     if (!submitMode) return;
-    fetch(`/api/profiles/${profileId}/saved-jobs/${job.id}/submission`)
+    fetch(apiUrl(`/api/profiles/${profileId}/saved-jobs/${job.id}/submission`))
       .then((r) => r.json())
       .then((res) => {
         setReady(res);
@@ -220,7 +222,7 @@ function EmailApplication({ profileId, job, pack, docs, clientName, onSent, subm
   const send = async () => {
     setBusy(true); setMsg("");
     try {
-      const r = await fetch(`/api/profiles/${profileId}/saved-jobs/${job.id}/email-application`, {
+      const r = await fetch(apiUrl(`/api/profiles/${profileId}/saved-jobs/${job.id}/email-application`), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ to, subject, body, document_id: docId || null, confirm: true }),
       });
@@ -291,6 +293,8 @@ export default function App() {
   const [query, setQuery] = useState("AI Engineer");
   const [location, setLocation] = useState("Remote");
   const [results, setResults] = useState(null);
+  const [spiderByJob, setSpiderByJob] = useState({});
+  const [spiderBusy, setSpiderBusy] = useState("");
   const [showOmitted, setShowOmitted] = useState(false);
   const [chatQ, setChatQ] = useState("");
   // Concierge conversation: a real transcript, not a single answer.
@@ -334,19 +338,19 @@ export default function App() {
 
   const loadStatus = async (id) => {
     if (!id) { setStatus(null); return; }
-    const s = await fetch(`/api/profiles/${id}/status`).then((x) => x.json()).catch(() => null);
+    const s = await fetch(apiUrl(`/api/profiles/${id}/status`)).then((x) => x.json()).catch(() => null);
     setStatus(s && !s.detail ? s : null);
   };
 
   const loadProfiles = async () => {
-    const r = await fetch("/api/profiles").then((x) => x.json()).catch(() => ({ profiles: [] }));
+    const r = await fetch(apiUrl("/api/profiles")).then((x) => x.json()).catch(() => ({ profiles: [] }));
     setProfiles(r.profiles || []);
     return r.profiles || [];
   };
 
   // The header comes from the active profile endpoint — one source of truth.
   const loadHeader = async () => {
-    const r = await fetch("/api/profiles/active").then((x) => x.json()).catch(() => null);
+    const r = await fetch(apiUrl("/api/profiles/active")).then((x) => x.json()).catch(() => null);
     if (!r) return null;
     setHeader(r.header);
     if (r.active_profile_id) setActiveId(r.active_profile_id);
@@ -378,7 +382,7 @@ export default function App() {
     const { name, target_roles, ...rest } = editForm;
     const clientPatch = { ...rest,
       target_roles: target_roles.split(",").map((s) => s.trim()).filter(Boolean) };
-    await fetch(`/api/profiles/${activeId}`, { method: "PATCH",
+    await fetch(apiUrl(`/api/profiles/${activeId}`), { method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, client: clientPatch }) }).catch(() => null);
     setEditBusy(false);
@@ -390,22 +394,24 @@ export default function App() {
     if (!id) { setActive(null); setInterview(null); setDocs([]); setHeader(null); return; }
     // Header first (fresh from the store), then every profile-scoped panel.
     await loadHeader();
-    const p = await fetch(`/api/profiles/${id}`).then((x) => x.json()).catch(() => null);
+    const p = await fetch(apiUrl(`/api/profiles/${id}`)).then((x) => x.json()).catch(() => null);
     if (!p || p.detail) { setActive(null); setInterview(null); setDocs([]); return; }
     setActive(p);
     if (p?.header) setHeader(p.header);
-    const iv = await fetch(`/api/profiles/${id}/interview`).then((x) => x.json()).catch(() => null);
+    const iv = await fetch(apiUrl(`/api/profiles/${id}/interview`)).then((x) => x.json()).catch(() => null);
     setInterview(iv);
-    const d = await fetch(`/api/profiles/${id}/documents`).then((x) => x.json()).catch(() => ({ documents: [] }));
+    const d = await fetch(apiUrl(`/api/profiles/${id}/documents`)).then((x) => x.json()).catch(() => ({ documents: [] }));
     setDocs(d.documents || []);
-    const ch = await fetch(`/api/profiles/${id}/chat`).then((x) => x.json()).catch(() => null);
-    setChatLog((prev) => [...(ch?.messages || []),
+    const ch = await fetch(apiUrl(`/api/profiles/${id}/chat`)).then((x) => x.json()).catch(() => null);
+    // Thread: server entries keep their fixed label + timestamp;
+    // local topic notes already appended stay appended, unrelabelled.
+    setChatLog((prev) => [...normalizeThread(ch?.messages),
       ...prev.filter((m) => m.role === "topic")]);
     loadStatus(id);
   };
 
   useEffect(() => {
-    fetch("/api/health").then((r) => r.json()).then(setHealth).catch(() => null).finally(() => setReady(true));
+    fetch(apiUrl("/api/health")).then((r) => r.json()).then(setHealth).catch(() => null).finally(() => setReady(true));
     loadProfiles();
     loadHeader();
   }, []);
@@ -420,7 +426,8 @@ export default function App() {
     setBatchMsg("");
   }, [activeId]);
 
-  // Keep the newest chat message in view.
+  // Thread scrolls over time: appends land at the end and the
+  // newest entry is kept in view; earlier entries never move/relabel.
   useEffect(() => {
     const el = chatLogRef.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -436,22 +443,22 @@ export default function App() {
     if (!activeId || !step || lastTopicRef.current === step) return;
     lastTopicRef.current = step;
     const idx = (active.workflow.steps || []).findIndex((s) => s.step === step);
-    setChatLog((log) => [...log, {
+    setChatLog((log) => appendThread(log, {
       role: "topic",
       text: `Topic: ${WORKFLOW_LABELS[step] || step} — step ${idx + 1} of ${(active.workflow.steps || []).length}. We discuss this here, in this one conversation.`,
-    }]);
+    }));
   }, [activeId, active?.workflow?.current_step]);
 
   if (!ready) return <main><h1>PocketProWS</h1><p>Starting up…</p></main>;
 
   const switchProfile = async (id) => {
     if (!id) {
-      await fetch("/api/profiles/active", { method: "DELETE" });
+      await fetch(apiUrl("/api/profiles/active"), { method: "DELETE" });
       setActiveId(""); setActive(null); setHeader(null); return;
     }
     // Tell the server which profile is active, then re-render everything
     // (header + all panels) from that profile's own data.
-    await fetch("/api/profiles/active", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile_id: id }) });
+    await fetch(apiUrl("/api/profiles/active"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile_id: id }) });
     setActiveId(id);
   };
 
@@ -463,7 +470,7 @@ export default function App() {
     // that breaks, and the user deserves to see why.
     let p = null;
     try {
-      const r = await fetch("/api/profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: newName }) });
+      const r = await fetch(apiUrl("/api/profiles"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: newName }) });
       p = await r.json().catch(() => null);
       if (!r.ok || !p?.id) {
         setProfileMsg(`Could not add that client — the server replied ${r.status}${p?.detail ? `: ${p.detail}` : ""}. If the status above does not say "Backend: ok", the page is not connected to the PocketProWS backend; restart with ./start.sh and open the address it prints.`);
@@ -481,8 +488,8 @@ export default function App() {
 
   const deleteProfile = async () => {
     if (!activeId || !window.confirm(`Delete the profile for ${header?.client_name || "this client"} and all of their documents, interview answers and saved jobs?`)) return;
-    await fetch(`/api/profiles/${activeId}`, { method: "DELETE" });
-    await fetch("/api/profiles/active", { method: "DELETE" });
+    await fetch(apiUrl(`/api/profiles/${activeId}`), { method: "DELETE" });
+    await fetch(apiUrl("/api/profiles/active"), { method: "DELETE" });
     setActiveId("");
     setHeader(null);
     await loadProfiles();
@@ -491,14 +498,14 @@ export default function App() {
 
   const answerInterview = async () => {
     if (!interviewA.trim()) return;
-    const r = await fetch(`/api/profiles/${activeId}/interview/answer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answer: interviewA }) });
+    const r = await fetch(apiUrl(`/api/profiles/${activeId}/interview/answer`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answer: interviewA }) });
     const res = await r.json();
     const note = (res.error || res.detail)
       ? `⚠ ${res.error || res.detail}`
       : res.complete
         ? `All done — thank you! ${res.saved} ${res.summary || ""}`
         : `${res.saved} Next: ${res.next_question}`;
-    setChatLog((log) => [...log, { role: "assistant", text: note }]);
+    setChatLog((log) => appendThread(log, { role: "assistant", text: note }));
     setInterviewA("");
     loadActive(activeId);
   };
@@ -508,29 +515,29 @@ export default function App() {
     if (!text || chatBusy) return;
     setChatQ("");
     setChatBusy(true);
-    setChatLog((log) => [...log, { role: "user", text }]);
+    setChatLog((log) => appendThread(log, { role: "user", text }));
     try {
-      const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, profile_id: activeId }) });
+      const r = await fetch(apiUrl("/api/chat"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, profile_id: activeId }) });
       const res = await r.json();
       setChatMeta(res);
       if (res.history) {
         // Server history is the truth; attach this turn's job cards to
         // the concierge's latest message.
-        const hist = res.history.map((m) => ({ role: m.role, text: m.text }));
+        const hist = normalizeThread(res.history);
         if (hist.length && res.jobs?.length) hist[hist.length - 1].jobs = res.jobs;
         setChatLog(hist);
       } else {
-        setChatLog((log) => [...log, { role: "assistant", text: res.answer || "…", jobs: res.jobs }]);
+        setChatLog((log) => appendThread(log, { role: "assistant", text: res.answer || "…", jobs: res.jobs }));
       }
     } catch {
-      setChatLog((log) => [...log, { role: "assistant", text: "⚠ I couldn't reach the backend just now — check the status pill above, then ask me again." }]);
+      setChatLog((log) => appendThread(log, { role: "assistant", text: "⚠ I couldn't reach the backend just now — check the status pill above, then ask me again." }));
     } finally {
       setChatBusy(false);
     }
   };
 
   const clearChat = async () => {
-    if (activeId) await fetch(`/api/profiles/${activeId}/chat`, { method: "DELETE" }).catch(() => {});
+    if (activeId) await fetch(apiUrl(`/api/profiles/${activeId}/chat`), { method: "DELETE" }).catch(() => {});
     setChatLog([]);
   };
 
@@ -543,7 +550,7 @@ export default function App() {
   const buildPack = async (j) => {
     setPackBusy(j.id);
     try {
-      const r = await fetch(`/api/profiles/${activeId}/saved-jobs/${j.id}/apply-pack`, { method: "POST" });
+      const r = await fetch(apiUrl(`/api/profiles/${activeId}/saved-jobs/${j.id}/apply-pack`), { method: "POST" });
       const res = await r.json();
       if (res.apply_pack) setPacks((m) => ({ ...m, [j.id]: res.apply_pack }));
     } finally {
@@ -582,7 +589,7 @@ export default function App() {
     setBatchBusy(true);
     setBatchMsg("Preparing the selected page in one LM batch…");
     try {
-      const r = await fetch(`/api/profiles/${activeId}/saved-jobs/apply-packs/batch`, {
+      const r = await fetch(apiUrl(`/api/profiles/${activeId}/saved-jobs/apply-packs/batch`), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ job_ids: selectedJobs }),
       });
@@ -608,7 +615,7 @@ export default function App() {
         });
       setBatchReview({ items });
       setBatchDocId(docs[0]?.id || "");
-      const mail = await fetch("/api/mail/status").then((x) => x.json()).catch(() => ({ configured: false, missing: [] }));
+      const mail = await fetch(apiUrl("/api/mail/status")).then((x) => x.json()).catch(() => ({ configured: false, missing: [] }));
       setBatchMail(mail);
       const skipped = res.batch?.skipped || 0;
       setBatchMsg(`Prepared ${items.length} submission${items.length === 1 ? "" : "s"} in one LM batch${skipped ? `; ${skipped} already-submitted job${skipped === 1 ? " was" : "s were"} skipped` : ""}. Review the page once, then authorize the page submission.`);
@@ -623,7 +630,7 @@ export default function App() {
     if (!batchReview?.items.length || batchBusy) return;
     setBatchBusy(true);
     try {
-      const r = await fetch(`/api/profiles/${activeId}/saved-jobs/submissions/batch`, {
+      const r = await fetch(apiUrl(`/api/profiles/${activeId}/saved-jobs/submissions/batch`), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           confirm: true,
@@ -663,8 +670,27 @@ export default function App() {
     try { await navigator.clipboard.writeText(text); setCopied(label); } catch { setCopied(""); }
   };
 
+  // Recursive spider (children can be parents): walk a posting's
+  // apply/careers links onward, read-only. Typed "spider <url>" in
+  // the concierge runs the same walk.
+  const spiderJob = async (job) => {
+    if (!job.url || spiderBusy) return;
+    setSpiderBusy(job.id);
+    try {
+      const r = await fetch(apiUrl("/api/spider"), { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: job.url, max_depth: 3, max_nodes: 32 }) });
+      const res = await r.json().catch(() => ({}));
+      setSpiderByJob((m) => ({ ...m, [job.id]: res.nodes ? res
+        : { nodes: [], summary: null, note: res.detail || "Spider could not run." } }));
+    } catch {
+      setSpiderByJob((m) => ({ ...m, [job.id]: { nodes: [], summary: null,
+        note: "Spider could not reach the backend — check the status pill above." } }));
+    } finally { setSpiderBusy(""); }
+  };
+
   const search = async () => {
-    const r = await fetch(`/api/jobs/search?q=${encodeURIComponent(query)}&location=${encodeURIComponent(location)}&profile_id=${encodeURIComponent(activeId)}`);
+    const r = await fetch(apiUrl(`/api/jobs/search?q=${encodeURIComponent(query)}&location=${encodeURIComponent(location)}&profile_id=${encodeURIComponent(activeId)}`));
     setResults(await r.json());
     if (activeId) loadActive(activeId);
   };
@@ -678,7 +704,7 @@ export default function App() {
     setDocBusy(true);
     const fd = new FormData();
     fd.append("file", file);
-    const r = await fetch(`/api/profiles/${activeId}/documents`, { method: "POST", body: fd }).catch(() => null);
+    const r = await fetch(apiUrl(`/api/profiles/${activeId}/documents`), { method: "POST", body: fd }).catch(() => null);
     if (!r) {
       setDocMsg("Upload failed: could not reach the server — check the app is still running, then try again.");
     } else {
@@ -702,12 +728,12 @@ export default function App() {
   const editDoc = async (doc) => {
     const title = window.prompt("Document title:", doc.title);
     if (title === null) return;
-    await fetch(`/api/profiles/${activeId}/documents/${doc.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
+    await fetch(apiUrl(`/api/profiles/${activeId}/documents/${doc.id}`), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
     loadActive(activeId);
   };
 
   const redigestDoc = async (doc) => {
-    const r = await fetch(`/api/profiles/${activeId}/documents/${doc.id}/redigest`, { method: "POST" });
+    const r = await fetch(apiUrl(`/api/profiles/${activeId}/documents/${doc.id}/redigest`), { method: "POST" });
     const res = await r.json().catch(() => ({}));
     if (res.document) {
       const d = res.extracted || {};
@@ -720,7 +746,7 @@ export default function App() {
 
   const deleteDoc = async (doc) => {
     if (!window.confirm(`Delete “${doc.title}”? It will also be removed from this profile's RAG store.`)) return;
-    await fetch(`/api/profiles/${activeId}/documents/${doc.id}`, { method: "DELETE" });
+    await fetch(apiUrl(`/api/profiles/${activeId}/documents/${doc.id}`), { method: "DELETE" });
     if (viewDoc?.document?.id === doc.id) setViewDoc(null);
     loadActive(activeId);
   };
@@ -730,14 +756,14 @@ export default function App() {
   // the original file. Clicking the same document again closes it.
   const viewDocument = async (doc) => {
     if (viewDoc?.document?.id === doc.id) { setViewDoc(null); return; }
-    const r = await fetch(`/api/profiles/${activeId}/documents/${doc.id}/view`);
+    const r = await fetch(apiUrl(`/api/profiles/${activeId}/documents/${doc.id}/view`));
     const res = await r.json().catch(() => ({}));
     if (res.document) setViewDoc(res);
     else setDocMsg(`Could not view “${doc.title}”: ${res.detail || "unknown error"}`);
   };
 
   const markStep = async (step) => {
-    await fetch(`/api/profiles/${activeId}/workflow`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ step }) });
+    await fetch(apiUrl(`/api/profiles/${activeId}/workflow`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ step }) });
     loadActive(activeId);
   };
 
@@ -746,14 +772,14 @@ export default function App() {
   // applying to an employer stays external — the app only records it.
   const runAgents = async () => {
     setAgentMsg("Agents running…");
-    const r = await fetch(`/api/profiles/${activeId}/agents/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+    const r = await fetch(apiUrl(`/api/profiles/${activeId}/agents/run`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
     const res = await r.json();
     setAgentMsg((res.reports || []).map((x) => x.summary).join(" "));
     loadActive(activeId);
   };
 
   const setJobStatus = async (job, next) => {
-    await fetch(`/api/profiles/${activeId}/saved-jobs/${job.id}/status`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: next }) });
+    await fetch(apiUrl(`/api/profiles/${activeId}/saved-jobs/${job.id}/status`), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: next }) });
     loadActive(activeId);
   };
 
@@ -1103,7 +1129,7 @@ export default function App() {
                       <div className="ppws-doc-view-head">
                         <strong>{viewDoc.document.title}</strong>
                         <span className="ppws-doc-view-tools">
-                          <a className="btn btn-sm btn-outline-primary" href={`/api/profiles/${activeId}/documents/${viewDoc.document.id}/file`} target="_blank" rel="noreferrer">Open original</a>
+                          <a className="btn btn-sm btn-outline-primary" href={apiUrl(`/api/profiles/${activeId}/documents/${viewDoc.document.id}/file`)} target="_blank" rel="noreferrer">Open original</a>
                           <button className="btn btn-sm btn-outline-secondary" onClick={() => setViewDoc(null)}>Close</button>
                         </span>
                       </div>
@@ -1159,6 +1185,17 @@ export default function App() {
                         <a href={j.url}>{j.title}</a> — employer {j.company} ({j.location})
                         {j.application_email && <span className="ppws-job-email"> · Apply by email: {j.application_email}</span>}
                         {j.missing_fields?.length > 0 && <span className="ppws-job-missing"> · Missing: {j.missing_fields.join(", ")}</span>}
+                        {j.url && <> <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => spiderJob(j)} disabled={spiderBusy === j.id}>{spiderBusy === j.id ? "Spidering…" : "Spider links"}</button></>}
+                        {spiderByJob[j.id] && (
+                          <div className="ppws-spider" aria-label={`spider links for ${j.title}`}>
+                            {spiderByJob[j.id].summary && <p className="mb-1">{spiderByJob[j.id].summary.nodes} node(s) · {spiderByJob[j.id].summary.fetched} fetched · {spiderByJob[j.id].summary.refused} open-by-hand/refused · depth {spiderByJob[j.id].summary.max_depth_reached}. {spiderByJob[j.id].note}</p>}
+                            {!spiderByJob[j.id].summary && <p className="mb-1">{spiderByJob[j.id].note}</p>}
+                            <ul className="ppws-spider-list">{(spiderByJob[j.id].nodes || []).map((n) => (
+                              <li key={n.url} style={{ marginLeft: `${n.depth * 1.1}rem` }}>
+                                [{n.kind}/{n.status}] <a href={n.url} target="_blank" rel="noreferrer">{n.url}</a>{n.message ? ` — ${n.message}` : ""}
+                              </li>))}</ul>
+                          </div>
+                        )}
                       </li>))}</ul>
                   </div>
                 ))}
@@ -1246,9 +1283,13 @@ export default function App() {
                         </div>
                       )}
                       {chatLog.map((m, i) => m.role === "topic" ? (
-                        <div key={i} className="ppws-topic-note" role="note">{m.text}</div>
+                        <div key={m.id || i} className="ppws-topic-note" role="note">
+                          <span className="ppws-thread-meta"><strong>{m.label || "Topic"}</strong>{m.ts && <> · <time dateTime={m.ts}>{formatThreadTime(m.ts)}</time></>}</span>
+                          <div>{m.text}</div>
+                        </div>
                       ) : (
-                        <div key={i} className={`ppws-msg ${m.role === "user" ? "ppws-msg-user" : "ppws-msg-bot"}`}>
+                        <div key={m.id || i} className={`ppws-msg ${m.role === "user" ? "ppws-msg-user" : "ppws-msg-bot"}`}>
+                          <span className="ppws-thread-meta"><strong>{m.label || (m.role === "user" ? "You" : "Concierge")}</strong>{m.ts && <> · <time dateTime={m.ts}>{formatThreadTime(m.ts)}</time></>}</span>
                           <p style={{ whiteSpace: "pre-line" }} className="mb-0">{m.text}</p>
                           {m.jobs?.length > 0 && (
                             <div className="ppws-msg-jobs">
@@ -1263,11 +1304,11 @@ export default function App() {
                         </div>
                       ))}
                       {chatMeta?.inference && <div className="ppws-msg ppws-msg-bot" aria-label="concierge inference"><strong>Concierge inference:</strong> {chatMeta.inference}<div aria-label="concierge timeline">{(chatMeta.timeline||[]).map(t=><span key={t.node}>● {t.node} </span>)}</div><div>Agentic clones: {(chatMeta.clones?.clones||[]).map(c=>`${c.id}: ${c.specialty}`).join(" · ")}</div></div>}
-                      {chatBusy && <div className="ppws-msg ppws-msg-bot ppws-msg-typing">Thinking…</div>}
+                      {chatBusy && <div className="ppws-msg ppws-msg-bot ppws-msg-typing"><span className="ppws-thread-meta"><strong>Concierge</strong></span>Thinking…</div>}
                     </div>
                     <form className="d-flex flex-column flex-sm-row gap-2 mt-2" onSubmit={(e) => { e.preventDefault(); ask(); }}>
                       <input className="form-control" aria-label="concierge question" value={chatQ} onChange={(e) => setChatQ(e.target.value)} placeholder="Ask about a role, skill or location…" disabled={chatBusy} />
-                      <button className="btn ppws-btn-outline" type="submit" disabled={chatBusy}>{chatBusy ? "Asking…" : "Ask"}</button><button className="btn btn-sm ppws-btn-outline" type="button" onClick={()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR){setChatLog(log=>[...log,{role:"assistant",text:"Voice is not supported in this browser — typing uses the same concierge."}]);return;} const rec=new SR(); rec.onresult=e=>ask(e.results[0][0].transcript); rec.start();}}>Talk</button>
+                      <button className="btn ppws-btn-outline" type="submit" disabled={chatBusy}>{chatBusy ? "Asking…" : "Ask"}</button><button className="btn btn-sm ppws-btn-outline" type="button" onClick={()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR){setChatLog(log=>appendThread(log,{role:"assistant",text:"Voice is not supported in this browser — typing uses the same concierge."}));return;} const rec=new SR(); rec.onresult=e=>ask(e.results[0][0].transcript); rec.start();}}>Talk</button>
                       {chatLog.length > 0 && <button className="btn btn-sm btn-link ppws-chat-clear" type="button" onClick={clearChat}>Clear chat</button>}
                     </form>
                   </div>

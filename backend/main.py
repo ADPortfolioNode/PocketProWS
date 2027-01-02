@@ -561,6 +561,19 @@ def chat(payload: dict):
                             mode=payload.get("mode", ""))
 
 
+@app.post("/api/spider")
+def spider(payload: dict):
+    """Recursive spider over remote job/API endpoints: children can be
+    parents (API -> posting -> apply/careers -> onward), bounded and
+    GET-only. Gated boards are open-by-hand; nothing is submitted."""
+    from .spider import spider_urls
+    urls = payload.get("urls") or ([payload["url"]] if payload.get("url") else [])
+    if not urls:
+        raise HTTPException(400, "give a url or urls to spider")
+    return spider_urls(urls, max_depth=payload.get("max_depth", 3),
+                       max_nodes=payload.get("max_nodes", 32))
+
+
 # Serve the built React frontend (if built) — same pattern as PocketProNYL.
 DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if DIST.exists():
@@ -569,6 +582,11 @@ if DIST.exists():
     @app.get("/{full_path:path}")
     def serve_frontend(full_path: str):
         candidate = DIST / full_path
-        if full_path and candidate.is_file():
+        if full_path and candidate.is_file() and candidate.name != "index.html":
             return FileResponse(candidate)
-        return FileResponse(DIST / "index.html")
+        # Never cache the SPA shell (SBA PR #42 pattern): a cached
+        # index.html on the WiFi origin keeps serving the old bundle
+        # after a rebuild while the host PC looks fixed.
+        return FileResponse(
+            DIST / "index.html",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"})

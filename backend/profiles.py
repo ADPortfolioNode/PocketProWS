@@ -258,30 +258,43 @@ def create_profile(name: str = "") -> dict:
 
 CHAT_CAP = 60
 
+# Thread standard: labels are fixed by role at append time and stored
+# on the message — they never re-derive from the active profile, so
+# switching clients cannot relabel earlier entries.
+THREAD_LABELS = {"user": "You", "assistant": "Concierge", "topic": "Topic"}
+
+
+def _thread_entry(m):
+    return {**m, "label": m.get("label") or THREAD_LABELS.get(
+        m.get("role"), "Concierge")}
+
 
 def get_chat(profile_id: str):
     """The profile's concierge conversation, oldest first (None when the
-    profile does not exist)."""
+    profile does not exist). Stored id/label/ts pass through exactly;
+    only pre-label entries gain their fixed role label on read."""
     p = get_profile(profile_id)
     if not p:
         return None
-    return p.get("chat") or []
+    return [_thread_entry(m) for m in (p.get("chat") or [])]
 
 
 def append_chat(profile_id: str, role: str, text: str):
-    """Append one message to the profile's conversation, keeping the
-    newest CHAT_CAP messages. Returns the updated history, or None."""
+    """Append one timestamped, fixed-label message to the profile's
+    conversation, keeping the newest CHAT_CAP messages. Append-only:
+    earlier entries are never rewritten. Returns history, or None."""
     from datetime import datetime, timezone
     profiles = _load()
     p = profiles.get(profile_id)
     if not p:
         return None
     chat = p.setdefault("chat", [])
-    chat.append({"role": role, "text": text,
+    chat.append({"id": uuid.uuid4().hex, "role": role, "text": text,
+                 "label": THREAD_LABELS.get(role, "Concierge"),
                  "ts": datetime.now(timezone.utc).isoformat()})
     del chat[:-CHAT_CAP]
     _save(profiles)
-    return chat
+    return [_thread_entry(m) for m in chat]
 
 
 def clear_chat(profile_id: str) -> bool:
@@ -375,7 +388,7 @@ def ensure_greeting(profile_id: str):
     if not p:
         return None
     if p.get("chat"):
-        return p["chat"]
+        return [_thread_entry(m) for m in p["chat"]]
     return append_chat(profile_id, "assistant", greeting_text(p))
 
 
