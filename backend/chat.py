@@ -348,6 +348,27 @@ def _answer_once(q: str, profile_id: str = "", mode: str = "", history=None) -> 
             return {"answer": f"Picking up where you left off: "
                               f"{focus['where_am_i']}. {focus['next_step']}",
                     "jobs": [], "mode": "focus", "focus": focus}
+    # Recursive spider, typed = tapped: "spider <url>" runs the same
+    # bounded GET-only walk as the Spider links button on a job card.
+    if q and mode != "interview" and q.lower().startswith("spider "):
+        from .spider import spider_urls
+        target = q[7:].strip()
+        if not target.startswith(("http://", "https://")):
+            return {"answer": "Give me a full link to spider, like "
+                              "'spider https://example.com/jobs/1'.",
+                    "jobs": [], "mode": "spider"}
+        walk = spider_urls([target], max_depth=3, max_nodes=32)
+        s = walk["summary"]
+        lines = [f"Spidered {target}: {s['nodes']} node(s), "
+                 f"{s['fetched']} fetched, {s['refused']} refused/"
+                 f"open-by-hand, {s['errors']} error(s), depth "
+                 f"{s['max_depth_reached']}."]
+        lines += [f"{'  ' * n['depth']}- [{n['kind']}/{n['status']}] {n['url']}"
+                  + (f" ({n['message']})" if n["message"] else "")
+                  for n in walk["nodes"]]
+        lines.append(walk["note"])
+        return {"answer": "\n".join(lines), "jobs": [], "mode": "spider",
+                "spider": walk}
     # Status questions go to the workflow agents' live status — real
     # numbers for the active profile, no LLM key needed.
     if profile_id and q and _is_status_question(q):

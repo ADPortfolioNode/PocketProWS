@@ -11,6 +11,12 @@ RUN npm ci
 
 COPY . .
 
+# Same-origin /api always (SBA PR #42): blank any baked API URL so a
+# stale frontend/.env can never point a WiFi device at itself.
+# .dockerignore already keeps .env* out of the image; this is belt
+# and braces for build args.
+ENV VITE_API_URL= VITE_BACKEND_URL=
+
 EXPOSE 3003
 
 # vite.config.js pins the dev server to 127.0.0.1 for the native flow;
